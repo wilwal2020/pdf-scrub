@@ -1,0 +1,1742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proof — clean a PDF, export an EPUB</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{
+  --ink:#16181a;
+  --ink-soft:#4a504f;
+  --paper:#e9eae4;
+  --sheet:#fcfcfa;
+  --rule:#c7c9c0;
+  --rule-soft:#dedfd8;
+  --mark:#b3352c;
+  --pen:#26456f;
+  --pen-soft:#eaeef5;
+  --shadow:0 1px 0 rgba(22,24,26,.06), 0 12px 30px -22px rgba(22,24,26,.5);
+  --ui:"Inter","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;
+  --book:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--paper);
+  color:var(--ink);
+  font-family:var(--ui);
+  font-size:15px;
+  line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--pen);outline-offset:2px}
+
+/* ---------- shell ---------- */
+.masthead{
+  display:flex;align-items:baseline;gap:.9rem;flex-wrap:wrap;
+  padding:1.1rem clamp(1rem,4vw,2rem) .9rem;
+  border-bottom:1px solid var(--rule);
+}
+.masthead h1{
+  font-family:var(--book);
+  font-size:1.5rem;font-weight:600;letter-spacing:-.01em;margin:0;
+}
+.masthead p{margin:0;color:var(--ink-soft);font-size:.85rem;max-width:46ch}
+.wrap{
+  display:grid;
+  grid-template-columns:minmax(300px,360px) minmax(0,1fr);
+  gap:clamp(1rem,2.5vw,2rem);
+  align-items:start;
+  padding:clamp(1rem,2.5vw,2rem);
+}
+@media (max-width:900px){ .wrap{grid-template-columns:1fr} }
+
+/* ---------- controls ---------- */
+.panel{
+  background:var(--sheet);
+  border:1px solid var(--rule);
+  border-radius:3px;
+  box-shadow:var(--shadow);
+  position:sticky;top:1rem;
+}
+@media (max-width:900px){ .panel{position:static} }
+.panel section{padding:1rem 1.1rem;border-bottom:1px solid var(--rule-soft)}
+.panel section:last-child{border-bottom:0}
+.panel h2{
+  margin:0 0 .7rem;font-size:.82rem;font-weight:600;letter-spacing:.01em;
+  color:var(--ink-soft);
+  display:flex;align-items:center;gap:.5rem;
+}
+.panel h2 .n{
+  width:1.15rem;height:1.15rem;flex:none;border-radius:50%;
+  background:var(--ink);color:var(--sheet);
+  font-size:.7rem;display:grid;place-items:center;font-weight:600;
+}
+
+.drop{
+  border:1px dashed var(--rule);border-radius:3px;
+  background:#fff;
+  padding:1.4rem 1rem;text-align:center;cursor:pointer;
+  transition:border-color .12s ease, background .12s ease;
+}
+.drop:hover,.drop.over{border-color:var(--pen);background:var(--pen-soft)}
+.drop strong{display:block;font-weight:600;font-size:.95rem}
+.drop span{display:block;color:var(--ink-soft);font-size:.8rem;margin-top:.2rem}
+.fileline{display:flex;gap:.6rem;align-items:baseline;font-size:.85rem}
+.fileline b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fileline em{font-style:normal;color:var(--ink-soft);flex:none}
+
+textarea{
+  width:100%;min-height:8.5rem;resize:vertical;
+  border:1px solid var(--rule);border-radius:3px;background:#fff;
+  padding:.55rem .6rem;font-size:.88rem;line-height:1.45;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+.hint{font-size:.76rem;color:var(--ink-soft);margin:.45rem 0 0}
+.hint code{background:var(--paper);padding:.05rem .25rem;border-radius:2px}
+
+label.check{display:flex;gap:.55rem;align-items:flex-start;padding:.28rem 0;font-size:.88rem;cursor:pointer}
+label.check input{margin:.25rem 0 0;accent-color:var(--pen);flex:none}
+label.check span small{display:block;color:var(--ink-soft);font-size:.76rem;line-height:1.35}
+
+.row{display:flex;gap:.6rem;flex-wrap:wrap}
+.field{flex:1 1 8rem;min-width:0}
+.field label{display:block;font-size:.76rem;color:var(--ink-soft);margin-bottom:.2rem}
+.field input,.field select{
+  width:100%;border:1px solid var(--rule);border-radius:3px;background:#fff;
+  padding:.4rem .5rem;font-size:.88rem;
+}
+
+.btn{
+  border:1px solid var(--ink);background:var(--ink);color:var(--sheet);
+  padding:.5rem .9rem;border-radius:3px;cursor:pointer;font-size:.88rem;font-weight:500;
+}
+.btn:hover{background:#000}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--rule)}
+.btn.ghost:hover{background:var(--paper)}
+.btn.pen{background:var(--pen);border-color:var(--pen)}
+.btn.pen:hover{background:#1d3557}
+.btns{display:flex;gap:.5rem;flex-wrap:wrap}
+
+.foundlist{list-style:none;margin:.2rem 0 0;padding:0;max-height:11rem;overflow:auto}
+.foundlist li{display:flex;gap:.5rem;align-items:flex-start;padding:.22rem 0;font-size:.82rem;border-bottom:1px solid var(--rule-soft)}
+.foundlist li:last-child{border-bottom:0}
+.foundlist input{margin:.25rem 0 0;accent-color:var(--mark);flex:none}
+.foundlist code{
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.78rem;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;
+}
+.foundlist .cnt{flex:none;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+
+/* ---------- preview ---------- */
+.stage{min-width:0}
+.stagebar{
+  display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;
+  margin-bottom:.7rem;
+}
+.stagebar .stat{font-size:.82rem;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+.stagebar .grow{flex:1 1 auto}
+.marks{
+  display:inline-flex;align-items:center;gap:.4rem;font-size:.82rem;
+  border:1px solid var(--rule);border-radius:3px;padding:.3rem .55rem;background:var(--sheet);cursor:pointer;
+}
+.marks input{accent-color:var(--mark)}
+
+.sheet{
+  background:var(--sheet);
+  border:1px solid var(--rule);
+  border-radius:3px;
+  box-shadow:var(--shadow);
+  padding:clamp(1.4rem,4vw,3.2rem) clamp(1.1rem,5vw,4rem);
+  min-height:60vh;
+}
+.book{font-family:var(--book);font-size:1.02rem;line-height:1.62;max-width:64ch;margin:0 auto}
+.book p{margin:0 0 .2rem;text-indent:1.4em}
+.book p.first,.book h1+p,.book h2+p{text-indent:0}
+.book h1{font-size:1.32rem;font-weight:600;margin:2.2rem 0 .9rem;line-height:1.25;letter-spacing:-.01em}
+.book h2{font-size:1.1rem;font-weight:600;margin:1.6rem 0 .6rem}
+.book .pagebreak{
+  border:0;border-top:1px solid var(--rule-soft);margin:1.1rem 0;
+}
+.book .insp{border-bottom:1px dotted var(--rule);cursor:pointer}
+.book .insp:hover{background:var(--pen-soft)}
+#infobar q{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.8rem;opacity:1}
+.book a{color:var(--pen);text-decoration:underline;text-underline-offset:2px;text-decoration-thickness:1px}
+.book del{
+  color:var(--mark);text-decoration:line-through;text-decoration-thickness:1px;
+  background:rgba(179,53,44,.07);
+}
+.book .cut{
+  display:block;color:var(--mark);font-family:var(--ui);font-size:.78rem;
+  text-indent:0;margin:.35rem 0;
+}
+.book .cut s{text-decoration-thickness:1px}
+.book .cut b{font-weight:600;font-style:normal;margin-left:.4rem;opacity:.75;font-size:.72rem}
+
+.empty{color:var(--ink-soft);font-family:var(--ui);text-align:center;padding:3rem 1rem}
+.empty p{max-width:38ch;margin:.4rem auto}
+
+.bar{height:2px;background:var(--rule-soft);border-radius:2px;overflow:hidden;margin-top:.6rem}
+.bar i{display:block;height:100%;background:var(--pen);width:0;transition:width .15s linear}
+.err{color:var(--mark);font-size:.82rem;margin-top:.5rem}
+
+.selbar{
+  position:fixed;left:50%;transform:translateX(-50%);bottom:1.1rem;z-index:20;
+  background:var(--ink);color:var(--sheet);border-radius:3px;padding:.45rem .5rem .45rem .85rem;
+  display:none;align-items:center;gap:.6rem;font-size:.85rem;
+  box-shadow:0 14px 30px -12px rgba(0,0,0,.5);max-width:min(92vw,34rem);
+}
+.selbar.on{display:flex}
+.selbar q{opacity:.75;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.selbar button{background:var(--sheet);color:var(--ink);border:0;border-radius:2px;padding:.32rem .6rem;cursor:pointer;flex:none;font-weight:500}
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <h1>Proof</h1>
+  <p>Pull the text out of a PDF, strike out what you don't want, keep the bold and italics, save it as an EPUB.</p>
+</header>
+
+<div class="wrap">
+
+  <!-- ============ controls ============ -->
+  <div class="panel">
+
+    <section>
+      <h2><span class="n">1</span> The file</h2>
+      <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose a PDF">
+        <strong>Choose a PDF</strong>
+        <span>or drop one here — nothing leaves your device</span>
+      </div>
+      <input id="file" type="file" accept="application/pdf,.pdf" hidden>
+      <div id="fileinfo" hidden>
+        <div class="fileline"><b id="fname"></b><em id="fpages"></em></div>
+        <div class="bar" id="barwrap" hidden><i id="bar"></i></div>
+        <div class="row" style="margin-top:.6rem">
+          <div class="field">
+            <label for="range">Pages to keep</label>
+            <input id="range" type="text" placeholder="all, or 12-340">
+          </div>
+        </div>
+      </div>
+      <div id="err" class="err" hidden></div>
+    </section>
+
+    <section>
+      <h2><span class="n">2</span> Phrases to remove</h2>
+      <textarea id="phrases" placeholder="One per line, e.g.
+
+Downloaded from example.com
+Copyright © 2019 Some Publisher
+/Chapter \d+ · /"></textarea>
+      <div class="row" style="margin-top:.5rem">
+        <label class="check" style="flex:1 1 auto"><input type="checkbox" id="pcase"><span>Match capital letters exactly</span></label>
+      </div>
+      <p class="hint">Wrap a line in slashes for a pattern: <code>/^\s*\d+\s*·\s*/</code>. Highlight text in the page on the right to add it here.</p>
+    </section>
+
+    <section>
+      <h2><span class="n">3</span> Running junk</h2>
+      <label class="check"><input type="checkbox" id="optNums" checked><span>Page numbers<small>Lone numerals and roman numerals sitting in the top or bottom margin</small></span></label>
+      <label class="check"><input type="checkbox" id="optRepeat" checked><span>Headers and footers<small>Lines that repeat in the margin on most pages</small></span></label>
+      <label class="check"><input type="checkbox" id="optToc" checked><span>Contents pages<small>Pages built mostly of “A Title …… 42” lines, which otherwise duplicate every chapter</small></span></label>
+      <ul id="found" class="foundlist"></ul>
+    </section>
+
+    <section>
+      <h2><span class="n">4</span> Rebuilding the text</h2>
+      <label class="check"><input type="checkbox" id="optJoin" checked><span>Join lines into paragraphs</span></label>
+      <label class="check"><input type="checkbox" id="optHyphen" checked><span>Repair words split across lines</span></label>
+      <label class="check"><input type="checkbox" id="optPages" checked><span>Continue paragraphs across pages</span></label>
+      <label class="check"><input type="checkbox" id="optLinks" checked><span>Keep links<small>Web links stay clickable; links between chapters are re-pointed at the right place in the EPUB</small></span></label>
+      <label class="check"><input type="checkbox" id="optHead" checked><span>Treat oversized lines as headings</span></label>
+      <label class="check"><input type="checkbox" id="optChap" checked><span>Openers with the word<small>Chapter One, CHAPTER 2, Chapter III: The Return, Kapittel fire — including when the number sits on its own line</small></span></label>
+      <label class="check"><input type="checkbox" id="optNumTitle" checked><span>Openers that are just a number<small>1 Beginnings, 1. Beginnings, IV, or a bare 7 at the top of a page</small></span></label>
+      <label class="check"><input type="checkbox" id="optNamed" checked><span>Named sections<small>Prologue, Epilogue, Introduction, Part Two, Appendix A, Forord</small></span></label>
+    </section>
+
+    <section>
+      <h2><span class="n">5</span> Save it</h2>
+      <div class="row">
+        <div class="field"><label for="mTitle">Title</label><input id="mTitle" type="text"></div>
+      </div>
+      <div class="row" style="margin-top:.5rem">
+        <div class="field"><label for="mAuthor">Author</label><input id="mAuthor" type="text"></div>
+        <div class="field" style="flex:0 0 5.5rem"><label for="mLang">Language</label><input id="mLang" type="text" value="en"></div>
+      </div>
+      <div class="row" style="margin-top:.5rem">
+        <div class="field"><label for="mSplit">New chapter file at</label>
+          <select id="mSplit">
+            <option value="chap" selected>Every chapter opener</option>
+            <option value="head">Every heading</option>
+            <option value="headtext">Every heading, and every chapter opener</option>
+            <option value="page">Every page</option>
+            <option value="none">Nowhere — one long file</option>
+          </select>
+        </div>
+      </div>
+      <div class="btns" style="margin-top:.8rem">
+        <button class="btn pen" id="epub" disabled>Save EPUB</button>
+        <button class="btn ghost" id="html" disabled>HTML</button>
+        <button class="btn ghost" id="txt" disabled>Plain text</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ preview ============ -->
+  <div class="stage">
+    <div class="stagebar">
+      <label class="marks"><input type="checkbox" id="showMarks" checked> Show what's being cut</label>
+      <label class="marks"><input type="checkbox" id="inspect"> Inspect formatting</label>
+      <span class="stat" id="stats"></span>
+      <span class="grow"></span>
+      <button class="btn ghost" id="more" hidden>Show the rest</button>
+    </div>
+    <div class="sheet">
+      <div id="out" class="book">
+        <div class="empty">
+          <p><strong>No file yet.</strong></p>
+          <p>Load a PDF and the cleaned-up text appears here, red-lined where it's about to be cut.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="selbar" id="infobar"><q id="infoq"></q></div>
+
+<div class="selbar" id="selbar">
+  <q id="selq"></q>
+  <button id="seladd">Remove this phrase</button>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ * state
+ * ------------------------------------------------------------------ */
+var pdfjsLib = window.pdfjsLib;
+var S = {
+  name:"", pages:[], repeats:[], blocks:[], bodySize:12,
+  renderAll:false, cuts:0, matches:0
+};
+var $ = function(id){ return document.getElementById(id); };
+
+/* ------------------------------------------------------------------ *
+ * pdf.js worker (blob-wrapped so the CDN worker loads cross-origin)
+ * ------------------------------------------------------------------ */
+var WORKER = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+var workerReady = (function(){
+  return fetch(WORKER).then(function(r){ return r.blob(); }).then(function(b){
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(b);
+  }).catch(function(){
+    pdfjsLib.GlobalWorkerOptions.workerSrc = WORKER;
+  });
+})();
+
+/* ------------------------------------------------------------------ *
+ * 1. extraction — items -> lines, with bold / italic per run
+ * ------------------------------------------------------------------ */
+function fontStyle(page, styles, fontName, cache){
+  if (cache[fontName]) return cache[fontName];
+  var name = "", bold = false, italic = false;
+  try{
+    if (page.commonObjs.has(fontName)){
+      var f = page.commonObjs.get(fontName);
+      if (f){
+        name = f.name || f.loadedName || "";
+        if (f.bold) bold = true;
+        if (f.italic) italic = true;
+        if (f.black) bold = true;
+      }
+    }
+  }catch(e){}
+  if (!name && styles && styles[fontName]) name = styles[fontName].fontFamily || "";
+  var n = String(name).toLowerCase();
+  if (/bold|black|heavy|semib|demib|[-_,.]bd\b|-bd|w[6-9]00/.test(n)) bold = true;
+  if (/italic|oblique|[-_,.]it\b|-it\b/.test(n)) italic = true;
+  var v = {bold:bold, italic:italic, name:n};
+  cache[fontName] = v;
+  return v;
+}
+
+/* pdf.js only registers real font names once a page's operator list is parsed.
+   Text extraction alone leaves them as "sans-serif", which loses bold + italic. */
+function primeFonts(page, tc){
+  var need = false;
+  try{
+    for (var i=0;i<tc.items.length;i++){
+      var fn = tc.items[i].fontName;
+      if (fn && !page.commonObjs.has(fn)){ need = true; break; }
+    }
+  }catch(e){ need = true; }
+  if (!need) return Promise.resolve();
+  return page.getOperatorList().then(function(){}, function(){});
+}
+
+/* pdf.js glues a run of text into one item when the font doesn't change, even
+   though the text matrix did — so a word slanted into a fake italic drags the
+   upright words after it into the same item, and they inherit its slant. The
+   drawing operators still hold the truth: every showText carries the matrix it
+   was drawn under. This walks them and hands back the real spans. */
+function matMul(a, b){
+  return [a[0]*b[0]+a[1]*b[2], a[0]*b[1]+a[1]*b[3],
+          a[2]*b[0]+a[3]*b[2], a[2]*b[1]+a[3]*b[3],
+          a[4]*b[0]+a[5]*b[2]+b[4], a[4]*b[1]+a[5]*b[3]+b[5]];
+}
+function textSpans(page){
+  var OPS = pdfjsLib.OPS;
+  return page.getOperatorList().then(function(ol){
+    var spans = [], ctm = [1,0,0,1,0,0], stack = [];
+    var tm = [1,0,0,1,0,0], lm = [1,0,0,1,0,0], leading = 0, fontSize = 0;
+
+    function move(tx, ty){ lm = matMul([1,0,0,1,tx,ty], lm); tm = lm.slice(); }
+    function show(glyphs){
+      if (!glyphs || !glyphs.length) return;
+      var text = "", adv = 0;
+      for (var i=0;i<glyphs.length;i++){
+        var g = glyphs[i];
+        if (typeof g === "number"){ adv -= g/1000*fontSize; continue; }
+        if (!g) continue;
+        if (typeof g.unicode === "string") text += g.unicode;
+        adv += (g.width || 0)/1000*fontSize;
+      }
+      var m = matMul(tm, ctm);
+      if (text) spans.push({x:m[4], y:m[5], skew: m[0] !== 0 ? m[2]/m[0] : 0, text:text});
+      tm = matMul([1,0,0,1,adv,0], tm);
+    }
+
+    for (var i=0;i<ol.fnArray.length;i++){
+      var fn = ol.fnArray[i], a = ol.argsArray[i];
+      if (fn === OPS.save){ stack.push(ctm.slice()); }
+      else if (fn === OPS.restore){ ctm = stack.pop() || [1,0,0,1,0,0]; }
+      else if (fn === OPS.transform){ ctm = matMul(a, ctm); }
+      else if (fn === OPS.beginText){ tm = [1,0,0,1,0,0]; lm = tm.slice(); }
+      else if (fn === OPS.setTextMatrix){ tm = a.slice(0,6); lm = tm.slice(); }
+      else if (fn === OPS.setFont){ fontSize = a[1]; }
+      else if (fn === OPS.setLeading){ leading = a[0]; }
+      else if (fn === OPS.setLeadingMoveText){ leading = -a[1]; move(a[0], a[1]); }
+      else if (fn === OPS.moveText){ move(a[0], a[1]); }
+      else if (fn === OPS.nextLine){ move(0, -leading); }
+      else if (fn === OPS.showText){ show(a[0]); }
+      else if (fn === OPS.nextLineShowText){ move(0, -leading); show(a[0]); }
+      else if (fn === OPS.nextLineSetSpacingShowText){ move(0, -leading); show(a[2]); }
+    }
+    return spans;
+  }, function(){ return []; });
+}
+
+/* Walk one extracted item against the spans it was drawn from, so each piece
+   keeps the slant it was actually drawn with. */
+function alignSpans(itemText, list){
+  var out = [], i = 0;
+  for (var s=0; s<list.length && i < itemText.length; s++){
+    var st = list[s].text, j = 0, start = i;
+    while (j < st.length && i < itemText.length){
+      var x = itemText.charAt(i), y = st.charAt(j);
+      if (x === y){ i++; j++; continue; }
+      if (/\s/.test(x)){ i++; continue; }
+      if (/\s/.test(y)){ j++; continue; }
+      return null;
+    }
+    out.push({text: itemText.slice(start, i), skew: list[s].skew});
+  }
+  if (i < itemText.length && out.length) out.push({text: itemText.slice(i), skew: out[out.length-1].skew});
+  return out;
+}
+function splitSheared(raw, spans, domSkew){
+  if (!spans.length) return raw;
+  var out = [];
+  raw.forEach(function(r){
+    if (r.sp || !r.text || Math.abs(r.skew - domSkew) <= 0.18){ out.push(r); return; }
+    var idx = -1;
+    for (var i=0;i<spans.length;i++){
+      if (Math.abs(spans[i].x - r.x) < 1.5 && Math.abs(spans[i].y - r.y) < 1.5){ idx = i; break; }
+    }
+    if (idx < 0){ out.push(r); return; }
+    var list = [], covered = 0, need = r.text.replace(/\s/g,"").length;
+    for (var j=idx; j<spans.length && covered < need; j++){
+      if (Math.abs(spans[j].y - r.y) > 1.5) break;
+      list.push(spans[j]);
+      covered += spans[j].text.replace(/\s/g,"").length;
+    }
+    var parts = list.length > 1 ? alignSpans(r.text, list) : null;
+    if (!parts || parts.length < 2){ out.push(r); return; }
+    parts.forEach(function(pt, k){
+      if (!pt.text) return;
+      var sx = list[k] ? list[k].x : r.x;
+      var nx = list[k+1] ? list[k+1].x : (r.x + r.w);
+      out.push({text:pt.text, x:sx, y:r.y, w:Math.max(0, nx - sx), size:r.size,
+                bold:r.bold, italic:r.italic, skew:pt.skew, font:r.font, link:r.link});
+    });
+  });
+  return out;
+}
+
+function extractPage(page, num){
+  var annots = page.getAnnotations({intent:"display"}).then(function(a){ return a || []; },
+                                                            function(){ return []; });
+  return page.getTextContent().then(function(tc){
+    return primeFonts(page, tc).then(function(){ return tc; });
+  }).then(function(tc){
+    return annots.then(function(anns){ return {tc:tc, anns:anns}; });
+  }).then(function(res){
+    var tc = res.tc;
+    var cache = {}, raw = [], links = [];
+
+    // link annotations, kept as rectangles to be matched against the text below
+    res.anns.forEach(function(an){
+      if (an.subtype !== "Link") return;
+      var r = an.rect;
+      if (!r || r.length < 4) return;
+      var url = an.url || (an.action && an.action.url) || null;
+      var dest = an.dest || null;
+      if (!url && !dest) return;
+      links.push({
+        x1: Math.min(r[0],r[2]), x2: Math.max(r[0],r[2]),
+        y1: Math.min(r[1],r[3]), y2: Math.max(r[1],r[3]),
+        url: url, dest: dest, page: null
+      });
+    });
+    function linkAt(x, y, w, size){
+      for (var q=0;q<links.length;q++){
+        var L = links[q], cx = x + w/2, cy = y + size*0.3;
+        if (cx >= L.x1-1 && cx <= L.x2+1 && cy >= L.y1-0.5 && cy <= L.y2+0.5) return q;
+      }
+      return -1;
+    }
+    // pdf.js merges text drawn in one font into a single item even across separate
+    // text objects, so "see the website here" comes back as one item with the link
+    // somewhere in its middle. Cut the item at the link's edges: character positions
+    // are estimated from the item's width, and each cut is snapped to the nearest
+    // word boundary so a link never starts or ends mid-word.
+    function linkPieces(text, x, y, w, size){
+      var n = text.length;
+      if (!links.length || !n) return [{text:text, x:x, w:w, link:-1}];
+      var cw = w / n, owner = [];
+      for (var c=0;c<n;c++) owner.push(/\s/.test(text.charAt(c)) ? null : linkAt(x + c*cw, y, cw, size));
+      // spaces take the owner of the character before them
+      for (c=0;c<n;c++) if (owner[c] === null) owner[c] = c ? owner[c-1] : -1;
+      var cuts = [0];
+      for (c=1;c<n;c++){
+        if (owner[c] === owner[c-1]) continue;
+        var starts = owner[c] >= 0, best = c;
+        for (var dd=0; dd<=3; dd++){
+          var cand = [c-dd, c+dd].filter(function(p){ return p > cuts[cuts.length-1] && p < n; });
+          var hit = cand.filter(function(p){
+            return starts ? /\s/.test(text.charAt(p-1))
+                          : /[\s.,;:!?)\]”’]/.test(text.charAt(p));
+          });
+          if (hit.length){ best = hit[0]; break; }
+        }
+        if (best > cuts[cuts.length-1]) cuts.push(best);
+      }
+      cuts.push(n);
+      var out = [];
+      for (var k=0;k<cuts.length-1;k++){
+        var s = cuts[k], e = cuts[k+1], mid = text.slice(s, e).search(/\S/);
+        var own = owner[s + (mid < 0 ? 0 : mid)];
+        // sentence punctuation right after a link is almost never part of it
+        var tail = own >= 0 ? (text.slice(s, e).match(/[.,;:!?]+$/) || [""])[0] : "";
+        if (tail.length && tail.length < e - s){
+          out.push({text:text.slice(s, e - tail.length), x:x + s*cw, w:(e-s-tail.length)*cw, link:own});
+          out.push({text:tail, x:x + (e-tail.length)*cw, w:tail.length*cw, link:-1});
+        } else {
+          out.push({text:text.slice(s, e), x:x + s*cw, w:(e-s)*cw, link:own});
+        }
+      }
+      return out;
+    }
+
+    for (var i=0;i<tc.items.length;i++){
+      var it = tc.items[i];
+      if (typeof it.str !== "string") continue;
+      var t = it.transform;
+      var a = t[0], b = t[1], c = t[2], d = t[3], x = t[4], y = t[5];
+      if (Math.abs(b) > Math.abs(a)) continue;              // rotated / vertical text
+      var size = Math.abs(d) || Math.hypot(b,d) || it.height || 10;
+      if (!it.str.trim()){ raw.push({sp:true, x:x, y:y, size:size, w:it.width||0}); continue; }
+      var st = fontStyle(page, tc.styles, it.fontName, cache);
+      linkPieces(it.str, x, y, it.width || 0, size).forEach(function(pc){
+        raw.push({
+          text: pc.text, x:pc.x, y:y, w:pc.w, size:size,
+          bold: st.bold, italic: st.italic, skew: a !== 0 ? c/a : 0,
+          font: st.name || "", link: pc.link
+        });
+      });
+    }
+
+    // Italics faked by shearing the glyphs: a word only counts as slanted if it
+    // leans differently from the rest of the page, since some files carry a slant
+    // on the whole text object.
+    var skewTally = {}, domSkew = 0, skewBest = -1;
+    raw.forEach(function(r){
+      if (r.sp) return;
+      var k = (Math.round(r.skew*20)/20).toFixed(2);
+      skewTally[k] = (skewTally[k]||0) + r.text.length;
+    });
+    Object.keys(skewTally).forEach(function(k){
+      if (skewTally[k] > skewBest){ skewBest = skewTally[k]; domSkew = parseFloat(k); }
+    });
+    var needsRepair = raw.some(function(r){ return !r.sp && Math.abs(r.skew - domSkew) > 0.18; });
+    return (needsRepair ? textSpans(page) : Promise.resolve([])).then(function(spans){
+      if (needsRepair) raw = splitSheared(raw, spans, domSkew);
+      raw.forEach(function(r){
+        if (!r.sp && Math.abs(r.skew - domSkew) > 0.18){ r.italic = true; r.skewIt = true; }
+      });
+      return finishPage(page, num, raw, links);
+    });
+  });
+}
+
+/* How many characters at the end of `last` were drawn again at the start of `r`,
+   in the same place: 0 if this is just tight kerning or overlapping columns. */
+function struckTwice(last, r){
+  var lt = last.text, n = lt.length, cw = last.w / Math.max(1, n);
+  for (var k = Math.min(n, r.text.length); k >= 1; k--){
+    var suf = lt.slice(n - k);
+    if (!suf.trim() || r.text.slice(0, k) !== suf) continue;
+    if (Math.abs((last.x + last.w - k*cw) - r.x) <= Math.max(1.2, r.size*0.5)) return k;
+  }
+  return 0;
+}
+
+function finishPage(page, num, raw, links){
+  var vp = page.getViewport({scale:1});
+
+  // dominant size on this page, used to spot drop caps
+  var tally = {}, pbody = 0, pbest = -1;
+  raw.forEach(function(r){ if (!r.sp){ var k = Math.round(r.size); tally[k] = (tally[k]||0) + r.text.length; } });
+  Object.keys(tally).forEach(function(k){ if (tally[k] > pbest){ pbest = tally[k]; pbody = parseInt(k,10); } });
+
+  // a drop cap is a lone oversized letter whose baseline sits a line or two below
+  // the text it belongs to, so pull it out before lines are assembled
+  var caps = [];
+  if (pbody){
+    raw = raw.filter(function(r){
+      if (!r.sp && r.size >= pbody*1.7 && r.text.trim().length <= 2 &&
+          /^[\u0022\u0027\u201c\u2018]?[A-Za-z\u00c0-\u00ff]$/.test(r.text.trim())){
+        caps.push(r); return false;
+      }
+      return true;
+    });
+  }
+
+  // group into lines by baseline
+  raw.sort(function(p,q){ return (q.y - p.y) || (p.x - q.x); });
+  var lines = [], cur = null;
+  for (var j=0;j<raw.length;j++){
+    var r = raw[j];
+    var tol = Math.max(1.6, (r.size||10) * 0.42);
+    if (!cur || Math.abs(cur.y - r.y) > tol){
+      cur = {y:r.y, parts:[]};
+      lines.push(cur);
+    }
+    cur.parts.push(r);
+  }
+  // Reading order is left to right, not the order the file happens to draw in:
+  // a word set in another font often carries a hair of baseline drift, which
+  // would otherwise sort it away from its neighbours.
+  lines.forEach(function(L){
+    L.parts.sort(function(p,q){ return p.x - q.x; });
+    L.items = []; L.size = 0;
+    var x0 = Infinity, x1 = -Infinity, pendingSpace = false;
+    L.parts.forEach(function(r){
+      if (r.sp){ if (L.items.length) pendingSpace = true; return; }
+      var last = L.items[L.items.length-1];
+      if (last && r.x < last.x + last.w - r.size*0.3){
+        // drawn back over text already set: a double-struck (fake) bold
+        var k = struckTwice(last, r);
+        if (k){
+          var lt = last.text, cw = last.w / Math.max(1, lt.length);
+          if (k >= lt.length) last.bold = true;
+          else {
+            last.text = lt.slice(0, lt.length - k);
+            last.w = cw * last.text.length;
+            L.items.push({text:lt.slice(lt.length - k), x:last.x + last.w, w:cw*k, bold:true,
+                          italic:last.italic, size:last.size, link:last.link, font:last.font,
+                          skew:last.skew, skewIt:last.skewIt});
+          }
+          if (k >= r.text.length) return;
+          var rw = r.w / r.text.length;
+          r = {text:r.text.slice(k), x:r.x + rw*k, w:r.w - rw*k, size:r.size, bold:r.bold,
+               italic:r.italic, link:r.link, font:r.font, skew:r.skew, skewIt:r.skewIt};
+          last = L.items[L.items.length-1];
+        }
+      }
+      var gap = last ? (r.x - (last.x + last.w)) : 0;
+      var pre = "";
+      if (last && (pendingSpace || gap > r.size*0.16) && !/\s$/.test(last.text) && !/^\s/.test(r.text)) pre = " ";
+      pendingSpace = false;
+      L.items.push({text: pre + r.text, x:r.x, w:r.w, bold:r.bold, italic:r.italic, size:r.size,
+                    link:r.link, font:r.font, skew:r.skew, skewIt:r.skewIt});
+      x0 = Math.min(x0, r.x); x1 = Math.max(x1, r.x + r.w); L.size = Math.max(L.size, r.size);
+    });
+    L.x0 = x0 === Infinity ? 0 : x0;
+    L.x1 = x1 === -Infinity ? 0 : x1;
+    delete L.parts;
+  });
+  lines = lines.filter(function(L){ return L.items.length; });
+
+  // put each drop cap back at the head of the line it opens
+  caps.forEach(function(cap){
+    var target = null;
+    lines.forEach(function(L){
+      if (L.y < cap.y - 1 || L.y > cap.y + cap.size*1.15) return;
+      if (L.x0 < cap.x + cap.w*0.6 || L.x0 > cap.x + cap.w + pbody*4) return;
+      if (!target || L.y > target.y) target = L;
+    });
+    if (target){
+      target.items.unshift({text:cap.text, x:cap.x, w:cap.w, bold:false, italic:false,
+                            size:target.size, link:cap.link, cap:true});
+      lines.forEach(function(L){
+        if (L === target || L.y >= target.y) return;
+        if (L.y < cap.y - cap.size*0.6) return;
+        if (L.x0 < cap.x + Math.max(cap.w, 4)*0.5) return;
+        L.capWrap = true;
+      });
+      target.x0 = Math.min(target.x0, cap.x);
+    } else {
+      lines.push({y:cap.y, x0:cap.x, x1:cap.x+cap.w, size:cap.size,
+                  items:[{text:cap.text, x:cap.x, w:cap.w, bold:cap.bold, italic:cap.italic, size:cap.size, link:cap.link}]});
+      lines.sort(function(p,q){ return q.y - p.y; });
+    }
+  });
+
+  // tidy
+  var out = [];
+  for (var k=0;k<lines.length;k++){
+    var L = lines[k];
+    if (!L.items.length) continue;
+    L.items[0].text = L.items[0].text.replace(/^\s+/,"");
+    L.text = L.items.map(function(i){return i.text;}).join("").replace(/\s+/g," ").trim();
+    if (!L.text) continue;
+    L.entry = isEntryLine(L);
+    delete L.pendingSpace;
+    out.push(L);
+  }
+  return {num:num, w:vp.width, h:vp.height, lines:out, links:links};
+}
+
+/* A contents-page entry: a short line whose last token is a page number, either
+   run out on leader dots or pushed to the right margin by a wide gap. */
+/* The page number must be a token of its own and a real number: a bare
+   /[ivxlcdm]+$/ matches the tail of "said", "would" or "him", which put ordinary
+   prose lines -- and whole prose pages -- through as contents entries. */
+function pageNumberAtEnd(txt){
+  var m = txt.match(/(?:^|[\s.\u2026])(\d{1,4}|[ivxlcdm]{1,7})$/i);
+  if (!m) return null;
+  if (/^\d/.test(m[1]) || romanOk(m[1].toUpperCase())) return m[1];
+  return null;
+}
+function isEntryLine(L){
+  var txt = L.items.map(function(i){ return i.text; }).join("").trim();
+  if (!txt || txt.length > 120) return false;
+  if (!/[A-Za-z\u00c0-\u00ff]/.test(txt)) return false;
+  if (!pageNumberAtEnd(txt)) return false;
+  // leader dots run straight into the number: "Title ....... 42", ". . . . 42"
+  if (/(?:\.\s?){3,}\s*\S+$|\u2026\s*\S+$/.test(txt)) return true;
+  var items = L.items;
+  if (items.length < 2) return false;
+  var last = items[items.length-1], prev = items[items.length-2];
+  if (!/^\s*(\d{1,4}|[ivxlcdm]{1,7})\s*$/i.test(last.text)) return false;
+  return (last.x - (prev.x + prev.w)) > (L.size || 10) * 2;
+}
+
+function loadFile(file){
+  showErr("");
+  S.name = file.name.replace(/\.pdf$/i,"");
+  S.renderAll = false;
+  $("fname").textContent = file.name;
+  $("fpages").textContent = "reading…";
+  $("fileinfo").hidden = false;
+  $("barwrap").hidden = false;
+  $("bar").style.width = "0%";
+
+  return workerReady
+    .then(function(){ return file.arrayBuffer(); })
+    .then(function(buf){ return pdfjsLib.getDocument({
+      data: buf,
+      standardFontDataUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/",
+      cMapUrl: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/",
+      cMapPacked: true
+    }).promise; })
+    .then(function(doc){
+      var meta = doc.getMetadata().catch(function(){ return null; });
+      var pages = [];
+      var chain = Promise.resolve();
+      for (var p=1;p<=doc.numPages;p++){
+        (function(p){
+          chain = chain.then(function(){
+            return doc.getPage(p).then(function(pg){
+              return extractPage(pg, p).then(function(res){
+                pages.push(res);
+                pg.cleanup();
+                $("bar").style.width = Math.round(p/doc.numPages*100)+"%";
+                $("fpages").textContent = p + " / " + doc.numPages + " pages";
+              });
+            });
+          });
+        })(p);
+      }
+      return chain.then(function(){ return resolveLinks(doc, pages); })
+                  .then(function(){ return meta; }).then(function(m){
+        S.pages = pages.sort(function(a,b){return a.num-b.num;});
+        $("barwrap").hidden = true;
+        $("fpages").textContent = doc.numPages + " pages";
+        var info = (m && m.info) || {};
+        $("mTitle").value = (info.Title && info.Title.trim()) || S.name;
+        $("mAuthor").value = (info.Author && info.Author.trim()) || "";
+        ["epub","html","txt"].forEach(function(id){ $(id).disabled = false; });
+        analyse();
+        build();
+      });
+    })
+    .catch(function(e){
+      console.error(e);
+      showErr("Couldn't read that PDF: " + (e && e.message ? e.message : e) +
+              ". Scanned PDFs with no text layer won't work — they need OCR first.");
+      $("barwrap").hidden = true;
+    });
+}
+
+/* Internal links point at a destination, not a page, so each one has to be
+   looked up and turned into a page number we can anchor to later. */
+function resolveLinks(doc, pages){
+  var jobs = [], cache = {};
+  pages.forEach(function(p){
+    (p.links || []).forEach(function(L){
+      if (!L.dest || L.url) return;
+      var key = typeof L.dest === "string" ? L.dest : JSON.stringify(L.dest);
+      if (!cache[key]){
+        cache[key] = Promise.resolve(typeof L.dest === "string" ? doc.getDestination(L.dest) : L.dest)
+          .then(function(arr){
+            if (!arr || !arr[0]) return null;
+            if (typeof arr[0] === "number") return arr[0] + 1;
+            return doc.getPageIndex(arr[0]).then(function(i){ return i + 1; }, function(){ return null; });
+          }, function(){ return null; });
+      }
+      jobs.push(cache[key].then(function(n){ L.page = n; }, function(){}));
+    });
+  });
+  return Promise.all(jobs).catch(function(){});
+}
+
+function showErr(msg){
+  var el = $("err");
+  el.textContent = msg; el.hidden = !msg;
+}
+
+/* ------------------------------------------------------------------ *
+ * 2. analysis — body size, repeated margin lines
+ * ------------------------------------------------------------------ */
+/* Running junk sits in the very top or bottom strip, is one of the outermost
+   lines on the page, and is never set larger than the body text. */
+function inMargin(line, page, idx, total){
+  var strip = line.y > page.h * 0.90 || line.y < page.h * 0.10;
+  var outer = idx <= 1 || idx >= total - 2;
+  var small = line.size <= S.bodySize * 1.15;
+  return strip && outer && small;
+}
+function looksLikeNumber(t){
+  var s = t.replace(/\s+/g,"").replace(/[|·•\[\]\(\)—–\-\.]/g,"");
+  if (!s) return false;
+  if (/^\d{1,4}$/.test(s)) return true;
+  if (/^[ivxlcdm]{1,8}$/i.test(s) && s.length <= 8) return true;
+  if (/^(page|pg|p)\d{1,4}$/i.test(s)) return true;
+  return false;
+}
+function keyOf(t){
+  return t.replace(/\d+/g,"#").replace(/\s+/g," ").trim().toLowerCase();
+}
+
+function analyse(){
+  // body text size = most common size, weighted by characters
+  var tally = {};
+  S.pages.forEach(function(p){
+    p.lines.forEach(function(L){
+      var s = Math.round(L.size*2)/2;
+      tally[s] = (tally[s]||0) + L.text.length;
+    });
+  });
+  var best = 12, bestN = -1;
+  Object.keys(tally).forEach(function(s){ if (tally[s] > bestN){ bestN = tally[s]; best = parseFloat(s); } });
+  S.bodySize = best;
+
+  // repeated margin lines
+  var counts = {};
+  S.pages.forEach(function(p){
+    var seen = {};
+    p.lines.forEach(function(L, li){
+      if (!inMargin(L, p, li, p.lines.length)) return;
+      if (L.text.length > 90) return;
+      var k = keyOf(L.text);
+      if (!k || looksLikeNumber(L.text)) return;
+      if (seen[k]) return; seen[k] = 1;
+      if (!counts[k]) counts[k] = {key:k, n:0, sample:L.text};
+      counts[k].n++;
+    });
+  });
+  // contents pages: several short lines that end in a page number, often with leader dots
+  S.tocPages = {};
+  S.pages.forEach(function(p){
+    var body = 0, entries = 0;
+    p.lines.forEach(function(L, li){
+      if (inMargin(L, p, li, p.lines.length)) return;
+      body++;
+      var t = L.text.trim();
+      if (L.entry || (t.length < 90 && /[a-z]/i.test(t) && /\s/.test(t) && pageNumberAtEnd(t))) entries++;
+    });
+    if (entries >= 4 && entries >= body * 0.5) S.tocPages[p.num] = entries;
+  });
+
+  // A font whose name says italic but which sets most of the text is the body
+  // face, misnamed — same for slant, if most of the book leans.
+  var chars = 0, byFont = {}, skewChars = 0;
+  S.pages.forEach(function(p){
+    p.lines.forEach(function(L){
+      L.items.forEach(function(it){
+        var n = it.text.length;
+        chars += n;
+        if (it.skewIt) skewChars += n;
+        if (it.italic && !it.skewIt){
+          var k = it.font || "";
+          byFont[k] = (byFont[k] || 0) + n;
+        }
+      });
+    });
+  });
+  S.badItalic = {};
+  Object.keys(byFont).forEach(function(k){ if (chars && byFont[k] > chars*0.6) S.badItalic[k] = true; });
+  S.dropSkew = !!(chars && skewChars > chars*0.5);
+
+  var min = Math.max(3, Math.floor(S.pages.length * 0.25));
+  S.repeats = Object.keys(counts).map(function(k){return counts[k];})
+    .filter(function(r){ return r.n >= min; })
+    .sort(function(a,b){ return b.n - a.n; })
+    .slice(0,25)
+    .map(function(r){ r.on = true; return r; });
+
+  var ul = $("found");
+  ul.innerHTML = "";
+  if (!S.repeats.length){
+    var li = document.createElement("li");
+    li.innerHTML = '<span style="color:var(--ink-soft)">Nothing repeating found in the margins.</span>';
+    ul.appendChild(li);
+    return;
+  }
+  S.repeats.forEach(function(r,i){
+    var li = document.createElement("li");
+    var cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = true;
+    cb.addEventListener("change", function(){ r.on = cb.checked; build(); });
+    var code = document.createElement("code");
+    code.textContent = r.sample;
+    var cnt = document.createElement("span");
+    cnt.className = "cnt"; cnt.textContent = r.n + "×";
+    li.appendChild(cb);
+    li.appendChild(code);
+    li.appendChild(cnt);
+    ul.appendChild(li);
+  });
+}
+
+/* ------------------------------------------------------------------ *
+ * 3. build — filter lines, make paragraphs, apply phrase cuts
+ * ------------------------------------------------------------------ */
+function parseRange(str, max){
+  str = (str||"").trim();
+  if (!str || /^all$/i.test(str)) return null;
+  var ok = {};
+  str.split(/[,;]/).forEach(function(part){
+    var m = part.trim().match(/^(\d+)\s*(?:[-–—]\s*(\d+))?$/);
+    if (!m) return;
+    var a = parseInt(m[1],10), b = m[2] ? parseInt(m[2],10) : a;
+    for (var i=Math.min(a,b); i<=Math.max(a,b) && i<=max; i++) ok[i]=1;
+  });
+  return Object.keys(ok).length ? ok : null;
+}
+
+function compilePhrases(){
+  var lines = $("phrases").value.split("\n");
+  var flags = $("pcase").checked ? "g" : "gi";
+  var out = [];
+  lines.forEach(function(raw){
+    var s = raw.trim();
+    if (!s) return;
+    var m = s.match(/^\/(.*)\/([gimsuy]*)$/);
+    try{
+      // merge the pattern's own flags with ours: "/x/i" plus "gi" would be "igi",
+      // which throws, and the pattern was silently dropped. Sticky never makes sense here.
+      if (m){
+        var f = flags;
+        (m[2]||"").replace(/[gy]/g,"").split("").forEach(function(ch){ if (f.indexOf(ch) < 0) f += ch; });
+        out.push(new RegExp(m[1], f));
+      }
+      else out.push(new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"), flags));
+    }catch(e){ /* bad pattern: ignore */ }
+  });
+  return out;
+}
+
+/* mark matched character ranges inside a run list */
+function applyCuts(runs, res){
+  if (!res.length || !runs.length) return 0;
+  var full = "", map = [];
+  runs.forEach(function(r,ri){
+    for (var i=0;i<r.text.length;i++){ map.push([ri,i]); }
+    full += r.text;
+  });
+  var del = new Uint8Array(full.length);
+  var hits = 0;
+  res.forEach(function(re){
+    re.lastIndex = 0;
+    var m;
+    var guard = 0;
+    while ((m = re.exec(full)) !== null && guard++ < 5000){
+      if (m[0].length === 0){ re.lastIndex++; continue; }
+      hits++;
+      for (var i=m.index;i<m.index+m[0].length;i++) del[i]=1;
+    }
+  });
+  if (!hits) return 0;
+  // r.parts keeps kept and cut text in their original order, so the preview can
+  // red-line a phrase where it was rather than after the run it came from
+  runs.forEach(function(r){ r.text = ""; r.parts = []; });
+  for (var i=0;i<full.length;i++){
+    var r = runs[map[i][0]], ch = full.charAt(i), cut = !!del[i];
+    if (cut) r.cutText = (r.cutText||"") + ch;
+    else r.text += ch;
+    var last = r.parts[r.parts.length-1];
+    if (last && last.cut === cut) last.t += ch;
+    else r.parts.push({t:ch, cut:cut});
+  }
+  return hits;
+}
+
+function italicOf(it){
+  if (!it.italic) return false;
+  if (it.skewIt) return !S.dropSkew;
+  return !(S.badItalic && S.badItalic[it.font || ""]);
+}
+function newRuns(items, pageLinks){
+  var runs = [];
+  items.forEach(function(it){
+    var link = (pageLinks && it.link >= 0) ? pageLinks[it.link] : null;
+    var ital = italicOf(it);
+    var last = runs[runs.length-1];
+    if (last && last.bold === !!it.bold && last.italic === ital && last.link === link) last.text += it.text;
+    else runs.push({text:it.text, bold:!!it.bold, italic:ital, link:link,
+                    font:it.font, size:it.size, skew:it.skew, skewIt:it.skewIt});
+  });
+  return runs;
+}
+function runsText(runs){
+  return runs.map(function(r){return r.text;}).join("");
+}
+
+/* "Chapter 1", "CHAPTER ONE", "Chapter IV — Dawn", "Kapittel fire" — but not a
+   sentence that merely starts with the word, like "Chapter 5 explains the…" */
+var NUMWORD = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|" +
+  "fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|" +
+  "seventy|eighty|ninety|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|" +
+  "en|ett|to|tre|fire|fem|seks|sju|syv|\u00e5tte|ni|ti|elleve|tolv";
+/* between the word and the number: a separator, a space, or nothing before digits
+   ("Chapter1") -- but never nothing before letters, or "Partial" reads as Part I
+   and "Boken" as Bok en */
+var SEP = "(?:\\s*[:.\\-\u2013\u2014]\\s*|\\s+|(?=\\d))";
+var CHAPTER_RE = new RegExp(
+  "^(chapter|kapittel|kapitel)" + SEP +
+  "(\\d{1,3}|[ivxlcdm]{1,7}|(?:" + NUMWORD + ")(?:[-\\s](?:" + NUMWORD + "))?)" +
+  "(\\b|$)", "i");
+
+function tailOk(rest){
+  rest = rest.trim();
+  if (!rest) return true;                                    // "Chapter One"
+  if (/^[:.\-\u2013\u2014|\u00b7]/.test(rest)) return true;   // "Chapter III: The Return"
+  return rest.length <= 40 && !/^[a-z\u00e0-\u00f6\u00f8-\u00ff]/.test(rest); // "Chapter 7 The Long Winter"
+}
+function isChapterText(t){
+  t = String(t).replace(/\s+/g," ").trim();
+  if (!t || t.length > 70) return false;
+  var m = t.match(CHAPTER_RE);
+  return !!m && tailOk(t.slice(m[0].length));
+}
+/* Other opener conventions, from how books are actually typeset: a bare numeral
+   or roman numeral in display type, a number followed by a short title, and the
+   named divisions (prologue, part, appendix). */
+function romanOk(t){
+  return /^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(t) && t.length > 0;
+}
+function romanValue(t){
+  var v = {I:1, V:5, X:10, L:50, C:100, D:500, M:1000}, n = 0;
+  for (var i=0;i<t.length;i++){
+    var a = v[t.charAt(i)], b = v[t.charAt(i+1)] || 0;
+    n += a < b ? -a : a;
+  }
+  return n;
+}
+function isNumberedOpener(t){
+  t = String(t).replace(/\s+/g," ").trim();
+  if (!t || t.length > 70) return false;
+  // the number must end where a letter or digit can't follow: otherwise "1984 Was
+  // The Year" reads as 198 + "4 Was\u2026", and "CHAPTER" as the roman numeral C + "HAPTER"
+  var m = t.match(/^(\d{1,3}|[IVXLCDM]{1,7})(?![A-Za-z0-9])\s*[.):\u2013\u2014\-]?\s*(.*)$/);
+  if (!m) return false;
+  if (/^\d/.test(m[1])){ var n = parseInt(m[1],10); if (n < 1 || n > 300) return false; }
+  else if (!romanOk(m[1]) || romanValue(m[1]) > 300) return false;   // "MIX THE FLOUR" is 1009
+  var rest = m[2].trim();
+  if (!rest) return true;                                        // "1" or "IV" alone
+  if (rest.length > 60 || rest.split(/\s+/).length > 9) return false;
+  if (/^[a-z\u00e0-\u00f6\u00f8-\u00ff]/.test(rest)) return false;  // "1 of the great mowers…"
+  if (/[.,;:]$/.test(rest)) return false;
+  return true;
+}
+var SOLO_RE = /^(prologue|epilogue|foreword|preface|afterword|introduction|interlude|conclusion|prolog|epilog|forord|etterord|innledning|innleiing)\b/i;
+var PART_RE = new RegExp("^(part|book|volume|del|bok|bind)" + SEP + "(\\d{1,3}|[ivxlcdm]{1,7}|(?:" + NUMWORD + "))(\\b|$)", "i");
+var APPX_RE = /^(appendix|appendices|tillegg|vedlegg)\b\s*[:.\-]?\s*([0-9]{1,3}|[A-Z])?\s*$/i;
+function isNamedSection(t){
+  t = String(t).replace(/\s+/g," ").trim();
+  if (!t || t.length > 70) return false;
+  if (APPX_RE.test(t)) return true;
+  var m = t.match(PART_RE);
+  if (m) return tailOk(t.slice(m[0].length));
+  m = t.match(SOLO_RE);
+  if (m) return tailOk(t.slice(m[0].length));
+  return false;
+}
+
+/* some books set the word and the number on separate lines */
+var CHAPTER_WORD_RE = /^(chapter|kapittel|kapitel)\s*[:.\-\u2013\u2014]?$/i;
+var CHAPTER_NUM_RE = new RegExp(
+  "^(\\d{1,3}|[ivxlcdm]{1,7}|(?:" + NUMWORD + ")(?:[-\\s](?:" + NUMWORD + "))?)(\\b|$)", "i");
+function isChapterWordOnly(t){
+  return CHAPTER_WORD_RE.test(String(t).replace(/\s+/g," ").trim());
+}
+function isChapterNumberLine(t){
+  t = String(t).replace(/\s+/g," ").trim();
+  if (!t || t.length > 60) return false;
+  var m = t.match(CHAPTER_NUM_RE);
+  return !!m && tailOk(t.slice(m[0].length));
+}
+
+/* A paragraph that runs off the bottom of one page and onto the next: the
+   first half simply stops without closing punctuation. */
+function continuesAcross(before, next){
+  var a = runsText(before.runs).replace(/\s+$/,"");
+  var b = runsText(next.runs).replace(/^\s+/,"");
+  if (!a || !b) return false;
+  if (/[.!?\u2026\u00bb\u201d"'\)\]:;]\s*$/.test(a)) return false;   // sentence already finished
+  if (/^[\u2022\u00b7\u2013\u2014\-*\d]\s/.test(b)) return false;   // a list or numbered item
+  return true;
+}
+function joinRuns(target, runs, dehyphenate){
+  var tail = target.runs[target.runs.length-1];
+  var head = runs.length ? runs[0].text : "";
+  if (dehyphenate && /[\u2010\u2011-]$/.test(tail.text) && /^[a-z\u00e0-\u00f6\u00f8-\u00ff]/.test(head)) tail.text = tail.text.replace(/[\u2010\u2011-]$/,"");
+  else if (!/\s$/.test(tail.text)) tail.text += " ";
+  runs.forEach(function(r){
+    var last = target.runs[target.runs.length-1];
+    if (last && last.bold === r.bold && last.italic === r.italic && last.link === r.link) last.text += r.text;
+    else target.runs.push({text:r.text, bold:r.bold, italic:r.italic, link:r.link});
+  });
+}
+
+function build(){
+  if (!S.pages.length) return;
+  var o = {
+    nums: $("optNums").checked,
+    repeat: $("optRepeat").checked,
+    join: $("optJoin").checked,
+    hyphen: $("optHyphen").checked,
+    across: $("optPages").checked,
+    heads: $("optHead").checked,
+    chap: $("optChap").checked,
+    numTitle: $("optNumTitle").checked,
+    named: $("optNamed").checked,
+    toc: $("optToc").checked,
+    links: $("optLinks").checked
+  };
+  var keep = parseRange($("range").value, S.pages.length);
+  var res = compilePhrases();
+  var offKeys = {};
+  S.repeats.forEach(function(r){ if (o.repeat && r.on) offKeys[r.key] = 1; });
+
+  var blocks = [], cuts = 0, matches = 0, tocCut = 0, alias = {};
+  var para = null;
+
+  function flush(){
+    if (para && para.runs.length){
+      para.runs = para.runs.filter(function(r){ return r.text.length; });
+      if (para.runs.length) blocks.push(para);
+    }
+    para = null;
+  }
+
+  S.pages.forEach(function(p, pi){
+    if (keep && !keep[p.num]) return;
+    var lineGaps = [];
+    for (var i=1;i<p.lines.length;i++) lineGaps.push(Math.abs(p.lines[i-1].y - p.lines[i].y));
+    lineGaps.sort(function(a,b){return a-b;});
+    var median = lineGaps.length ? lineGaps[Math.floor(lineGaps.length/2)] : S.bodySize*1.2;
+    var leftEdge = p.lines.reduce(function(m,L){ return Math.min(m, L.x0); }, 1e9);
+    var rightEdge = p.lines.reduce(function(m,L){ return Math.max(m, L.x1); }, 0);
+
+    if (pi > 0) blocks.push({type:"pb"});
+
+    var onToc = !!(S.tocPages && S.tocPages[p.num]);
+    if (onToc && o.toc){
+      flush();
+      p.lines.forEach(function(L){
+        cuts++;
+        blocks.push({type:"cut", text:L.text, why:"contents page"});
+      });
+      tocCut++;
+      return;
+    }
+
+    var firstBody = true;
+    var skipIdx = -1;
+    p.lines.forEach(function(L, li){
+      if (li === skipIdx) return;
+      // --- margin junk ---
+      var margin = inMargin(L, p, li, p.lines.length);
+      if (margin && o.nums && looksLikeNumber(L.text)){
+        flush(); cuts++; blocks.push({type:"cut", text:L.text, why:"page number"}); return;
+      }
+      if (margin && offKeys[keyOf(L.text)]){
+        flush(); cuts++; blocks.push({type:"cut", text:L.text, why:"running header"}); return;
+      }
+
+      var isFirstBody = firstBody;
+      firstBody = false;
+
+      // Nothing opens a chapter mid-sentence: a body-sized line that carries on an
+      // unfinished sentence is text, even when it wraps to read "Chapter 12. Then…".
+      // A contents page is never a source of openers either, kept or not.
+      var prevLine = li > 0 ? p.lines[li-1] : null;
+      var midSentence = !!(para && para.runs.length && prevLine && !prevLine.entry &&
+          Math.abs(prevLine.y - L.y) <= median*1.45 && L.size < S.bodySize*1.15 &&
+          !/[.!?…»”"'\)\]:;]\s*$/.test(runsText(para.runs)));
+      var mayOpen = !onToc && !midSentence;
+
+      // --- a chapter opener is always its own block, even in body-sized type ---
+      if (o.named && mayOpen && isNamedSection(L.text)){
+        flush();
+        blocks.push({type:"h1", chap:true, runs:newRuns(L.items, o.links ? p.links : null), page:p.num});
+        return;
+      }
+      var shortLine = (L.x1 - L.x0) < (rightEdge - leftEdge) * 0.72;
+      if (o.numTitle && mayOpen && isFirstBody && isNumberedOpener(L.text) &&
+          (L.size >= S.bodySize*1.15 || L.y < p.h*0.82 || shortLine)){
+        flush();
+        blocks.push({type:"h1", chap:true, runs:newRuns(L.items, o.links ? p.links : null), page:p.num});
+        return;
+      }
+      if (o.chap && mayOpen && isChapterWordOnly(L.text)){
+        var nx = p.lines[li+1];
+        if (nx && isChapterNumberLine(nx.text)){
+          flush();
+          var pair = newRuns(L.items, o.links ? p.links : null);
+          pair[pair.length-1].text += " ";
+          newRuns(nx.items, o.links ? p.links : null).forEach(function(r){
+            var last = pair[pair.length-1];
+            if (last && last.bold === r.bold && last.italic === r.italic && last.link === r.link) last.text += r.text;
+            else pair.push(r);
+          });
+          blocks.push({type:"h1", chap:true, runs:pair, page:p.num});
+          skipIdx = li + 1;
+          return;
+        }
+      }
+      if (o.chap && mayOpen && isChapterText(L.text)){
+        flush();
+        blocks.push({type:"h1", chap:true, runs:newRuns(L.items, o.links ? p.links : null), page:p.num});
+        return;
+      }
+
+      // --- heading? ---
+      var isHead = o.heads && L.size >= S.bodySize*1.18 && L.text.length <= 90;
+      if (isHead){
+        flush();
+        blocks.push({
+          type: L.size >= S.bodySize*1.4 ? "h1" : "h2",
+          runs: newRuns(L.items, o.links ? p.links : null), page:p.num
+        });
+        return;
+      }
+
+      // --- paragraph flow ---
+      var prev = li > 0 ? p.lines[li-1] : null;
+      var nxtL = p.lines[li+1];
+      var blockIndent = (prev && Math.abs(prev.x0 - L.x0) < 1.5 && L.x0 > leftEdge + 2) ||
+                        (nxtL && Math.abs(nxtL.x0 - L.x0) < 1.5 && L.x0 > leftEdge + 2);
+      var gap = prev ? Math.abs(prev.y - L.y) : 0;
+      var indent = !L.capWrap && !blockIndent && L.x0 > leftEdge + Math.max(6, S.bodySize*0.7);
+      var prevShort = prev ? (prev.x1 < rightEdge - S.bodySize*2.2) : false;
+      var prevEnds = para ? /[.!?»”"')\]]\s*$/.test(runsText(para.runs)) : false;
+      var entry = L.entry || (onToc && o.join);
+      var prevEntry = prev && prev.entry;
+      var brk = !o.join || !para || entry || prevEntry ||
+                (prev && gap > median*1.45) || indent || (prevShort && prevEnds);
+
+      if (brk && o.join && !entry && !prevEntry && para && para.runs.length){
+        var sofar = runsText(para.runs);
+        var unfinished = sofar.trim() && !/[.!?\u2026\u00bb\u201d"'\)\]:;]\s*$/.test(sofar);
+        var carriesOn = /^[a-z\u00e0-\u00f6\u00f8-\u00ff,;]/.test(L.text);
+        if (unfinished && carriesOn && !(prev && gap > median*1.9)) brk = false;
+      }
+
+      if (brk) { flush(); para = {type:"p", runs:[], page:p.num}; }
+
+      var runs = newRuns(L.items, o.links ? p.links : null);
+      if (para.runs.length){
+        var tail = para.runs[para.runs.length-1];
+        if (o.hyphen && /[\u2010\u2011-]$/.test(tail.text) && /^[a-zà-öø-ÿ]/.test(runs[0].text)){
+          tail.text = tail.text.replace(/[\u2010\u2011-]$/,"");
+        } else {
+          tail.text += " ";
+        }
+      }
+      runs.forEach(function(r){
+        var last = para.runs[para.runs.length-1];
+        if (last && last.bold === r.bold && last.italic === r.italic && last.link === r.link) last.text += r.text;
+        else para.runs.push(r);
+      });
+    });
+    flush();
+  });
+  flush();
+
+  if (o.across && o.join){
+    var merged = [];
+    blocks.forEach(function(b){
+      if (b.type === "p" && !b.chap){
+        // look back past page breaks and cut margin lines to the last real paragraph
+        var k = merged.length - 1, crossed = false;
+        while (k >= 0 && (merged[k].type === "pb" || merged[k].type === "cut")){
+          if (merged[k].type === "pb") crossed = true;
+          k--;
+        }
+        var before = k >= 0 ? merged[k] : null;
+        if (crossed && before && before.type === "p" && continuesAcross(before, b)){
+          for (var i = merged.length - 1; i > k; i--){
+            if (merged[i].type === "pb") merged.splice(i, 1);
+          }
+          joinRuns(before, b.runs, o.hyphen);
+          if (b.page !== before.page) alias[b.page] = before.page;
+          return;
+        }
+      }
+      merged.push(b);
+    });
+    blocks = merged;
+  }
+
+  // phrase cuts
+  blocks.forEach(function(b){
+    if (!b.runs) return;
+    matches += applyCuts(b.runs, res);
+  });
+  // drop blocks that are now empty
+  blocks = blocks.filter(function(b){
+    if (!b.runs) return true;
+    var live = runsText(b.runs).trim();
+    var had = b.runs.some(function(r){ return r.cutText; });
+    if (!live && had){ b.emptied = true; return true; }   // keep as a mark
+    return !!live;
+  });
+  // tidy whitespace left behind by cuts
+  blocks.forEach(function(b){
+    if (!b.runs) return;
+    b.runs.forEach(function(r){ r.text = r.text.replace(/[ \t]{2,}/g," "); });
+    // and across run boundaries, where a cut run leaves a space on each side
+    var spaceBefore = false;
+    b.runs.forEach(function(r){
+      if (spaceBefore) r.text = r.text.replace(/^\s+/,"");
+      if (r.text) spaceBefore = /\s$/.test(r.text);
+    });
+    // spaces belong outside the tags, so <strong> wraps the word and not the gap
+    b.runs.forEach(function(r, i){
+      if (!(r.bold || r.italic) || !r.text.trim()) return;
+      var lead = r.text.match(/^\s+/), tail = r.text.match(/\s+$/);
+      if (lead && i > 0){ r.text = r.text.slice(lead[0].length); b.runs[i-1].text += lead[0]; }
+      if (tail && i < b.runs.length-1){ r.text = r.text.slice(0, -tail[0].length); b.runs[i+1].text = tail[0] + b.runs[i+1].text; }
+    });
+    // a heading set entirely in bold doesn't need the tag
+    if ((b.type === "h1" || b.type === "h2") && b.runs.every(function(r){ return r.bold || !r.text.trim(); })){
+      b.runs.forEach(function(r){ r.bold = false; });
+    }
+    b.runs = b.runs.filter(function(r){ return r.text.length || r.cutText; });
+    if (b.runs.length){
+      b.runs[0].text = b.runs[0].text.replace(/^\s+/,"");
+      b.runs[b.runs.length-1].text = b.runs[b.runs.length-1].text.replace(/\s+$/,"");
+    }
+  });
+
+  var anchored = {};
+  blocks.forEach(function(b){
+    if (!b.runs || b.emptied || b.page === undefined || anchored[b.page]) return;
+    anchored[b.page] = true;
+    b.anchor = "pg" + b.page;
+  });
+
+  S.blocks = blocks;
+  S.alias = alias;
+  S.cuts = cuts;
+  S.matches = matches;
+  S.tocCut = tocCut;
+  S.openers = blocks.filter(function(b){ return b.chap; }).length;
+  render();
+}
+
+/* ------------------------------------------------------------------ *
+ * 4. render
+ * ------------------------------------------------------------------ */
+var PREVIEW_CTX = {map:null, self:null};
+var INSPECT = false;
+function inspectInfo(r){
+  var bits = [r.font || "font not reported", Math.round(r.size || 0) + "pt"];
+  if (r.bold) bits.push("bold");
+  if (r.italic) bits.push(r.skewIt ? "slanted " + (r.skew || 0).toFixed(2) : "italic");
+  else if (r.skew && Math.abs(r.skew) > 0.05) bits.push("slant " + r.skew.toFixed(2) + ", not counted");
+  if (r.link) bits.push(r.link.url ? "link" : "link \u2192 p." + (r.link.page || "?"));
+  return bits.join(" \u00b7 ");
+}
+/* Escapes for text and for double-quoted attributes, and drops characters XML
+   forbids outright (PDFs do contain stray control codes), since a single one
+   makes an EPUB chapter unreadable. */
+function esc(s){
+  return String(s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, "")
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+function linkHref(r, ctx){
+  if (!r.link) return null;
+  if (r.link.url) return r.link.url;
+  if (!r.link.page || !ctx || !ctx.map) return null;
+  // A page loses its anchor when its only paragraph was merged into one that
+  // started on an earlier page; land on that page instead.
+  var pg = r.link.page, hops = 0;
+  while (ctx.map[pg] === undefined && S.alias && S.alias[pg] && hops++ < 50) pg = S.alias[pg];
+  var file = ctx.map[pg];
+  if (file === undefined) return null;
+  return (file === ctx.self ? "" : file) + "#pg" + pg;
+}
+function wrapRun(r, text, ctx){
+  var t = esc(text);
+  if (r.bold && r.italic) t = "<strong><em>"+t+"</em></strong>";
+  else if (r.bold) t = "<strong>"+t+"</strong>";
+  else if (r.italic) t = "<em>"+t+"</em>";
+  var href = linkHref(r, ctx);
+  if (href) t = '<a href="' + esc(href) + '">' + t + "</a>";
+  if (INSPECT && ctx === PREVIEW_CTX) t = '<span class="insp" data-info="' + esc(inspectInfo(r)) + '">' + t + "</span>";
+  return t;
+}
+function runHtml(r, marks, ctx){
+  if (marks && r.cutText && r.parts){
+    return r.parts.map(function(pt){
+      return pt.cut ? "<del>"+esc(pt.t)+"</del>" : (pt.t ? wrapRun(r, pt.t, ctx) : "");
+    }).join("");
+  }
+  return r.text ? wrapRun(r, r.text, ctx) : "";
+}
+function blockHtml(b, marks){
+  if (b.type === "pb") return marks ? '<hr class="pagebreak">' : "";
+  if (b.type === "cut") return marks ? '<span class="cut"><s>'+esc(b.text)+'</s><b>'+esc(b.why)+'</b></span>' : "";
+  var inner = b.runs.map(function(r){ return runHtml(r, marks, PREVIEW_CTX); }).join("");
+  if (!inner.trim()) return "";
+  var tag = b.type === "h1" ? "h1" : b.type === "h2" ? "h2" : "p";
+  return "<"+tag+">"+inner+"</"+tag+">";
+}
+
+function render(){
+  var marks = $("showMarks").checked;
+  var out = $("out");
+  var LIMIT = 500;
+  var list = S.blocks;
+  var shown = S.renderAll ? list : list.slice(0, LIMIT);
+  var html = shown.map(function(b){ return blockHtml(b, marks); }).join("");
+  out.innerHTML = html || '<div class="empty"><p><strong>Nothing left.</strong></p><p>Every line was filtered out — loosen the page range or the removal rules.</p></div>';
+  $("more").hidden = S.renderAll || list.length <= LIMIT;
+  $("more").textContent = "Show the remaining " + Math.max(0, list.length - LIMIT) + " blocks";
+
+  var words = 0;
+  list.forEach(function(b){ if (b.runs) words += runsText(b.runs).split(/\s+/).filter(Boolean).length; });
+  var paras = list.filter(function(b){ return b.type === "p"; }).length;
+  var heads = list.filter(function(b){ return b.type === "h1" || b.type === "h2"; }).length;
+  $("stats").textContent = words.toLocaleString() + " words · " + paras + " paragraphs · " +
+    S.openers + " chapter openers · " + heads + " headings · " +
+    S.cuts + " lines cut" + (S.tocCut ? " (incl. " + S.tocCut + " contents " + (S.tocCut === 1 ? "page" : "pages") + ")" : "") +
+    " · " + S.matches + " phrase matches cut";
+}
+
+/* ------------------------------------------------------------------ *
+ * 5. export
+ * ------------------------------------------------------------------ */
+function cleanBlocks(){
+  return S.blocks.filter(function(b){
+    if (b.type === "pb" || b.type === "cut") return false;
+    return b.runs && runsText(b.runs).trim();
+  });
+}
+function xhtmlOf(b, ctx){
+  var inner = b.runs.map(function(r){ return runHtml(r, false, ctx); }).join("");
+  var tag = b.type === "h1" ? "h1" : b.type === "h2" ? "h2" : "p";
+  var id = b.anchor ? ' id="' + b.anchor + '"' : "";
+  return "<"+tag+id+">"+inner+"</"+tag+">";
+}
+function slug(s){
+  return (s||"book").normalize("NFKD").replace(/[^\w\s-]/g,"").trim().replace(/\s+/g,"-").toLowerCase().slice(0,60) || "book";
+}
+function download(blob, filename){
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+
+function chapterTitle(b){
+  var t = runsText(b.runs).replace(/\s+/g," ").trim();
+  return t.length > 70 ? t.slice(0,67) + "\u2026" : t;
+}
+/* a block that opens a chapter: flagged by build(), or a heading that reads like
+   one (with the opener toggles off). Never a plain paragraph. */
+function isChapterLine(b){
+  if (b.chap) return true;
+  return (b.type === "h1" || b.type === "h2") && isChapterText(runsText(b.runs));
+}
+function isPlainHeading(b){
+  return (b.type === "h1" || b.type === "h2") && !isChapterLine(b);
+}
+
+function chapters(){
+  var mode = $("mSplit").value;
+  var blocks = cleanBlocks();
+  var chs = [], cur = null;
+
+  function open(title){ cur = {title: title || ("Section " + (chs.length+1)), blocks:[]}; chs.push(cur); return cur; }
+
+  if (mode === "none"){
+    open($("mTitle").value.trim() || S.name).blocks = blocks;
+    return chs;
+  }
+
+  blocks.forEach(function(b){
+    var chapLine = isChapterLine(b);
+    var byHead = (mode === "head" || mode === "headtext") && b.type === "h1";
+    var byWord = (mode === "chap" || mode === "headtext") && chapLine;
+    var byPage = mode === "page" && cur && b.page !== undefined && b.page !== cur.page;
+    var wantNew = byHead || byWord || byPage;
+    var title = (byHead || byWord || b.type === "h1" || b.type === "h2")
+      ? chapterTitle(b) : ("Page " + (b.page || chs.length + 1));
+
+    if (!cur){
+      open(title);
+    } else if (wantNew){
+      // Headings sitting directly above a chapter line belong to that chapter: one
+      // file, not two, whether those headings opened a file of their own or not.
+      var lead = 0;
+      if (chapLine){
+        while (lead < cur.blocks.length && isPlainHeading(cur.blocks[cur.blocks.length-1-lead])) lead++;
+      }
+      if (!cur.blocks.length || (lead && lead === cur.blocks.length)) cur.title = title;
+      else {
+        var carried = lead ? cur.blocks.splice(cur.blocks.length - lead, lead) : [];
+        open(title).blocks = carried;
+      }
+    }
+    cur.page = b.page;
+    cur.blocks.push(b);
+
+    if (cur.blocks.length > 1200 && mode !== "none"){ open(cur.title + " (cont.)"); cur.page = b.page; }
+  });
+
+  return chs.filter(function(c){ return c.blocks.length; });
+}
+
+var CSS = [
+  "body{margin:0 5%;line-height:1.55;text-align:justify;}",
+  "h1{font-size:1.4em;margin:1.6em 0 .8em;line-height:1.25;text-align:left;page-break-before:always;}",
+  "h2{font-size:1.15em;margin:1.3em 0 .6em;text-align:left;}",
+  "p{margin:0;text-indent:1.3em;}",
+  "h1+p,h2+p{text-indent:0;}",
+  "em{font-style:italic;} strong{font-weight:bold;}",
+  "a{color:inherit;}"
+].join("\n");
+
+function buildEpub(){
+  var title = $("mTitle").value.trim() || S.name || "Untitled";
+  var author = $("mAuthor").value.trim() || "Unknown";
+  var lang = ($("mLang").value.trim() || "en");
+  var uuid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+             "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(c){
+               var r = Math.random()*16|0; return (c==="x"?r:(r&0x3|0x8)).toString(16);
+             });
+  var chs = chapters();
+  if (!chs.length){ showErr("There's no text to export yet."); return; }
+
+  var zip = new JSZip();
+  zip.file("mimetype", "application/epub+zip", {compression:"STORE"});
+  zip.file("META-INF/container.xml",
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">' +
+    '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
+  zip.file("OEBPS/style.css", CSS);
+
+  var items = [], spine = [], navLis = [], ncxPoints = [];
+  var map = {};
+  chs.forEach(function(c, i){
+    c.file = "ch" + String(i+1).padStart(3,"0") + ".xhtml";
+    c.blocks.forEach(function(b){ if (b.anchor) map[b.page] = c.file; });
+  });
+  chs.forEach(function(c, i){
+    var id = "ch" + String(i+1).padStart(3,"0");
+    var file = c.file;
+    var ctx = {map:map, self:file};
+    var body = c.blocks.map(function(b){ return xhtmlOf(b, ctx); }).join("\n");
+    var doc =
+      '<?xml version="1.0" encoding="utf-8"?>\n' +
+      '<!DOCTYPE html>\n' +
+      '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="'+esc(lang)+'" lang="'+esc(lang)+'">\n' +
+      '<head><meta charset="utf-8"/><title>'+esc(c.title)+'</title>' +
+      '<link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body>\n' + body + '\n</body></html>';
+    zip.file("OEBPS/" + file, doc);
+    items.push('<item id="'+id+'" href="'+file+'" media-type="application/xhtml+xml"/>');
+    spine.push('<itemref idref="'+id+'"/>');
+    navLis.push('<li><a href="'+file+'">'+esc(c.title)+'</a></li>');
+    ncxPoints.push('<navPoint id="np'+(i+1)+'" playOrder="'+(i+1)+'"><navLabel><text>'+esc(c.title)+
+                   '</text></navLabel><content src="'+file+'"/></navPoint>');
+  });
+
+  zip.file("OEBPS/nav.xhtml",
+    '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n' +
+    '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="'+esc(lang)+'">' +
+    '<head><meta charset="utf-8"/><title>Contents</title></head><body>' +
+    '<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>' + navLis.join("") + '</ol></nav></body></html>');
+
+  zip.file("OEBPS/toc.ncx",
+    '<?xml version="1.0" encoding="utf-8"?>\n' +
+    '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">' +
+    '<head><meta name="dtb:uid" content="urn:uuid:'+uuid+'"/></head>' +
+    '<docTitle><text>'+esc(title)+'</text></docTitle>' +
+    '<navMap>' + ncxPoints.join("") + '</navMap></ncx>');
+
+  zip.file("OEBPS/content.opf",
+    '<?xml version="1.0" encoding="utf-8"?>\n' +
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">' +
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' +
+    '<dc:identifier id="bookid">urn:uuid:'+uuid+'</dc:identifier>' +
+    '<dc:title>'+esc(title)+'</dc:title>' +
+    '<dc:creator>'+esc(author)+'</dc:creator>' +
+    '<dc:language>'+esc(lang)+'</dc:language>' +
+    '<meta property="dcterms:modified">'+ new Date().toISOString().replace(/\.\d+Z$/,"Z") +'</meta>' +
+    '</metadata><manifest>' +
+    '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
+    '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' +
+    '<item id="css" href="style.css" media-type="text/css"/>' +
+    items.join("") +
+    '</manifest><spine toc="ncx">' + spine.join("") + '</spine></package>');
+
+  zip.generateAsync({type:"blob", mimeType:"application/epub+zip", compression:"DEFLATE"}).then(function(blob){
+    download(blob, slug(title) + ".epub");
+  }).catch(function(e){ showErr("EPUB failed: " + e.message); });
+}
+
+function buildHtml(){
+  var title = $("mTitle").value.trim() || S.name || "Untitled";
+  var hmap = {}; cleanBlocks().forEach(function(b){ if (b.anchor) hmap[b.page] = ""; });
+  var body = cleanBlocks().map(function(b){ return xhtmlOf(b, {map:hmap, self:""}); }).join("\n");
+  var doc = "<!DOCTYPE html>\n<html lang=\""+esc($("mLang").value||"en")+"\">\n<head><meta charset=\"utf-8\">" +
+    "<title>"+esc(title)+"</title><style>body{max-width:38em;margin:3em auto;padding:0 1em;font:1.05em/1.6 Georgia,serif}" +
+    CSS.replace("body{margin:0 5%;line-height:1.55;text-align:justify;}","") + "</style></head>\n<body>\n" +
+    "<h1>"+esc(title)+"</h1>\n" + body + "\n</body></html>";
+  download(new Blob([doc], {type:"text/html"}), slug(title) + ".html");
+}
+function buildTxt(){
+  var title = $("mTitle").value.trim() || S.name || "Untitled";
+  var text = cleanBlocks().map(function(b){
+    var t = runsText(b.runs).trim();
+    return b.type === "h1" ? "\n\n" + t.toUpperCase() + "\n" : b.type === "h2" ? "\n" + t + "\n" : t;
+  }).join("\n\n");
+  download(new Blob([text], {type:"text/plain;charset=utf-8"}), slug(title) + ".txt");
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. wiring
+ * ------------------------------------------------------------------ */
+var drop = $("drop");
+drop.addEventListener("click", function(){ $("file").click(); });
+drop.addEventListener("keydown", function(e){ if (e.key === "Enter" || e.key === " "){ e.preventDefault(); $("file").click(); } });
+$("file").addEventListener("change", function(e){ if (e.target.files[0]) loadFile(e.target.files[0]); });
+["dragenter","dragover"].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add("over"); });
+});
+["dragleave","drop"].forEach(function(ev){
+  drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.remove("over"); });
+});
+drop.addEventListener("drop", function(e){
+  var f = e.dataTransfer.files[0];
+  if (f && /pdf$/i.test(f.name)) loadFile(f);
+  else showErr("That's not a PDF.");
+});
+
+var t;
+function debounce(){ clearTimeout(t); t = setTimeout(build, 220); }
+$("phrases").addEventListener("input", debounce);
+$("range").addEventListener("input", debounce);
+["pcase","optNums","optRepeat","optToc","optJoin","optHyphen","optPages","optLinks","optHead","optChap","optNumTitle","optNamed"].forEach(function(id){
+  $(id).addEventListener("change", build);
+});
+$("showMarks").addEventListener("change", render);
+$("inspect").addEventListener("change", function(){
+  INSPECT = $("inspect").checked;
+  $("infobar").classList.remove("on");
+  render();
+});
+$("out").addEventListener("click", function(e){
+  if (!INSPECT) return;
+  var el = e.target.closest ? e.target.closest("[data-info]") : null;
+  if (!el){ $("infobar").classList.remove("on"); return; }
+  $("infoq").textContent = el.getAttribute("data-info");
+  $("infobar").classList.add("on");
+});
+$("more").addEventListener("click", function(){ S.renderAll = true; render(); });
+$("epub").addEventListener("click", buildEpub);
+$("html").addEventListener("click", buildHtml);
+$("txt").addEventListener("click", buildTxt);
+
+/* select text in the preview -> add it to the removal list */
+var selbar = $("selbar"), selq = $("selq"), pending = "";
+document.addEventListener("selectionchange", function(){
+  var sel = window.getSelection();
+  var s = sel && sel.toString().replace(/\s+/g," ").trim();
+  var inOut = sel && sel.anchorNode && $("out").contains(sel.anchorNode);
+  if (s && s.length > 1 && s.length < 200 && inOut){
+    pending = s;
+    selq.textContent = "“" + s + "”";
+    selbar.classList.add("on");
+  } else {
+    selbar.classList.remove("on");
+  }
+});
+$("seladd").addEventListener("click", function(){
+  if (!pending) return;
+  var ta = $("phrases");
+  ta.value = (ta.value.replace(/\s*$/,"") + "\n" + pending).replace(/^\n/,"");
+  selbar.classList.remove("on");
+  window.getSelection().removeAllRanges();
+  build();
+});
+})();
+</script>
+</body>
+</html>
